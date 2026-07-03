@@ -1,0 +1,46 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN"
+  "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>Label</key>
+  <string>com.local.dasd-watchdog</string>
+
+  <key>ProgramArguments</key>
+  <array>
+    <string>/usr/local/sbin/dasd-watchdog</string>
+  </array>
+
+  <key>EnvironmentVariables</key>
+  <dict>
+    <key>THRESHOLD_MB</key>
+    <string>1024</string>
+    <key>TERM_GRACE_SECONDS</key>
+    <string>5</string>
+    <key>STATE_FILE</key>
+    <string>/var/tmp/dasd-watchdog.state</string>
+    <key>LAST_KILL_FILE</key>
+    <string>/var/tmp/dasd-watchdog-last-kill.state</string>
+    <key>FOOTPRINT_TOOL</key>
+    <string>/usr/local/sbin/dasd-footprint</string>
+  </dict>
+
+  <key>StartInterval</key>
+  <integer>60</integer>
+
+  <key>RunAtLoad</key>
+  <true/>
+
+  <key>LowPriorityIO</key>
+  <true/>
+
+  <key>Nice</key>
+  <integer>10</integer>
+
+  <key>StandardOutPath</key>
+  <string>/var/log/dasd-watchdog.log</string>
+
+  <key>StandardErrorPath</key>
+  <string>/var/log/dasd-watchdog.err</string>
+</dict>
+</plist>

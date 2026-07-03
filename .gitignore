@@ -1,0 +1,14 @@
+.DS_Store
+*.swp
+*.tmp
+
+# SwiftPM / build output
+.build/
+menubar/.build/
+dist/
+
+# Local release archives
+*.zip
+
+# Runtime state is written by the installed LaunchDaemon, not by the repo.
+*.log
