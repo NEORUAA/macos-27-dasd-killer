@@ -2,7 +2,7 @@
 
 项目背景：V2EX 原贴 [macOS 27 dasd 进程内存占用80 多GB](https://www.v2ex.com/t/1224587)。
 
-macOS 27 beta2 上 `dasd` 进程可能出现内存移除。本项目提供一个轻量 watchdog：定时读取 `dasd` 的 Activity Monitor 同口径内存占用，超过阈值后终止该进程，并提供一个菜单栏小工具查看当前状态。
+macOS 27 beta2 上 `dasd` 进程可能出现内存泄漏。本项目提供一个轻量 watchdog：定时读取 `dasd` 的 Activity Monitor 同口径内存占用，超过阈值后终止该进程，并提供一个菜单栏小工具查看当前状态。
 
 ## 功能
 

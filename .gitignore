@@ -9,6 +9,7 @@ dist/
 
 # Local release archives
 *.zip
+outputs/
 
 # Runtime state is written by the installed LaunchDaemon, not by the repo.
 *.log
