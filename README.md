@@ -9,6 +9,8 @@ macOS 27 beta2 上 `dasd` 进程可能出现内存泄漏。本项目提供一个
 - 默认每 60 秒检查一次 `dasd`。
 - 默认阈值为 1024 MB，超过后先发送 `TERM`，短暂等待后仍未退出才发送 `KILL`。
 - 使用 `proc_pid_rusage` 的 `ri_phys_footprint`，更接近活动监视器“记忆体”列；不使用 `top`、`vmmap` 或高频轮询。
+- 只处理 root 用户运行的 `/usr/libexec/dasd`，每次发送信号前都会重新核对 PID 身份。
+- kill 后立即重新读取新进程的占用，菜单中的“当前”不会保留被终止进程的旧数值。
 - root `LaunchDaemon` 负责检测和终止进程。
 - 用户级菜单栏 app 显示当前占用、阈值、上次 kill 时间、上次检查时间，并提供刷新和退出按钮。
 

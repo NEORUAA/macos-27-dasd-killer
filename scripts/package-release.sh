@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-VERSION="${VERSION:-0.1.0}"
+VERSION="${VERSION:-0.1.1}"
 ARCH="${ARCH:-$(uname -m)}"
 
 REPO_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -140,6 +140,7 @@ xattr -dr com.apple.quarantine .
 \`\`\`
 
 默认策略：每 60 秒检查一次，\`dasd\` 的 \`phys_footprint\` 超过 1024 MB 时终止。
+watchdog 只会处理 root 用户运行的 \`/usr/libexec/dasd\`，发送信号前会再次核对 PID 身份。终止后会重新取样，因此菜单中的“当前”代表新进程，而被终止前的数值只显示在“上次”。
 
 可自定义：
 

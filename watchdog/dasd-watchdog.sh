@@ -5,17 +5,23 @@ set -u
 # Intended to be run by launchd every N seconds, not as a hot loop.
 
 PROCESS_NAME="${PROCESS_NAME:-dasd}"
+EXPECTED_PROCESS_PATH="${EXPECTED_PROCESS_PATH:-/usr/libexec/dasd}"
+EXPECTED_PROCESS_UID="${EXPECTED_PROCESS_UID:-0}"
 THRESHOLD_MB="${THRESHOLD_MB:-1024}"
 TERM_GRACE_SECONDS="${TERM_GRACE_SECONDS:-5}"
+POST_KILL_REFRESH_WAIT_SECONDS="${POST_KILL_REFRESH_WAIT_SECONDS:-2}"
 LOG_TAG="${LOG_TAG:-dasd-watchdog}"
 STATE_FILE="${STATE_FILE:-/var/tmp/dasd-watchdog.state}"
 LAST_KILL_FILE="${LAST_KILL_FILE:-/var/tmp/dasd-watchdog-last-kill.state}"
 FOOTPRINT_TOOL="${FOOTPRINT_TOOL:-/usr/local/sbin/dasd-footprint}"
 
-if ! [[ "$THRESHOLD_MB" == <-> ]]; then
-  echo "THRESHOLD_MB must be an integer, got: $THRESHOLD_MB" >&2
-  exit 2
-fi
+for integer_name in THRESHOLD_MB TERM_GRACE_SECONDS POST_KILL_REFRESH_WAIT_SECONDS EXPECTED_PROCESS_UID; do
+  integer_value="${(P)integer_name}"
+  if ! [[ "$integer_value" == <-> ]]; then
+    echo "$integer_name must be an integer, got: $integer_value" >&2
+    exit 2
+  fi
+done
 
 threshold_kb=$(( THRESHOLD_MB * 1024 ))
 now_epoch="$(/bin/date +%s)"
@@ -81,6 +87,18 @@ write_last_kill() {
   /bin/mv -f "$temp_file" "$LAST_KILL_FILE"
 }
 
+is_expected_process() {
+  local pid="$1"
+  local identity_output process_uid process_path
+
+  identity_output="$(/bin/ps -p "$pid" -o uid=,comm= 2>/dev/null | /usr/bin/awk 'NR == 1 { print $1; print $2 }')"
+  [[ -n "$identity_output" ]] || return 1
+
+  process_uid="$(print -r -- "$identity_output" | /usr/bin/awk 'NR == 1 { print; exit }')"
+  process_path="$(print -r -- "$identity_output" | /usr/bin/awk 'NR == 2 { print; exit }')"
+  [[ "$process_uid" == "$EXPECTED_PROCESS_UID" && "$process_path" == "$EXPECTED_PROCESS_PATH" ]]
+}
+
 read_process_memory_kb() {
   local pid="$1"
   local footprint_output footprint_bytes resident_bytes rss_kb
@@ -106,34 +124,72 @@ read_process_memory_kb() {
   return 1
 }
 
-pid_output="$(/usr/bin/pgrep -x "$PROCESS_NAME" 2>/dev/null)"
-if [[ -z "$pid_output" ]]; then
-  write_state 0 0 0 "" "phys_footprint"
-  exit 0
-fi
-pids=("${(@f)pid_output}")
+find_expected_pids() {
+  local pid_output pid
+  local -a candidate_pids
 
-max_memory_kb=0
-max_rss_kb=0
-pid_list=""
-metric_name="phys_footprint"
+  REPLY=()
+  pid_output="$(/usr/bin/pgrep -x "$PROCESS_NAME" 2>/dev/null)"
+  [[ -n "$pid_output" ]] || return 0
+  candidate_pids=("${(@f)pid_output}")
+
+  for pid in "${candidate_pids[@]}"; do
+    [[ -n "$pid" ]] || continue
+    if is_expected_process "$pid"; then
+      REPLY+=("$pid")
+    fi
+  done
+}
+
+write_current_state() {
+  local max_memory_kb=0
+  local max_rss_kb=0
+  local pid_list=""
+  local metric_name="phys_footprint"
+  local memory_line memory_kb rss_kb
+  local pid
+  local -a current_pids
+
+  find_expected_pids
+  current_pids=("${REPLY[@]}")
+
+  for pid in "${current_pids[@]}"; do
+    [[ -z "$pid_list" ]] && pid_list="$pid" || pid_list="${pid_list},$pid"
+
+    memory_line="$(read_process_memory_kb "$pid" || true)"
+    [[ -n "$memory_line" ]] || continue
+    memory_kb="$(print -r -- "$memory_line" | /usr/bin/awk '{ print $1 }')"
+    rss_kb="$(print -r -- "$memory_line" | /usr/bin/awk '{ print $2 }')"
+    metric_name="$(print -r -- "$memory_line" | /usr/bin/awk '{ print $3 }')"
+    [[ "$memory_kb" == <-> && "$rss_kb" == <-> ]] || continue
+    (( memory_kb > max_memory_kb )) && max_memory_kb="$memory_kb"
+    (( rss_kb > max_rss_kb )) && max_rss_kb="$rss_kb"
+  done
+
+  now_epoch="$(/bin/date +%s)"
+  write_state \
+    "${#current_pids[@]}" \
+    "$(( (max_memory_kb + 1023) / 1024 ))" \
+    "$(( (max_rss_kb + 1023) / 1024 ))" \
+    "$pid_list" \
+    "$metric_name"
+}
+
+find_expected_pids
+pids=("${REPLY[@]}")
+did_kill=0
 
 for pid in "${pids[@]}"; do
-  [[ -n "$pid" ]] || continue
-  [[ -z "$pid_list" ]] && pid_list="$pid" || pid_list="${pid_list},$pid"
-
   memory_line="$(read_process_memory_kb "$pid" || true)"
   [[ -n "$memory_line" ]] || continue
   memory_kb="$(print -r -- "$memory_line" | /usr/bin/awk '{ print $1 }')"
   rss_kb="$(print -r -- "$memory_line" | /usr/bin/awk '{ print $2 }')"
   metric_name="$(print -r -- "$memory_line" | /usr/bin/awk '{ print $3 }')"
   [[ "$memory_kb" == <-> && "$rss_kb" == <-> ]] || continue
-  (( memory_kb > max_memory_kb )) && max_memory_kb="$memory_kb"
-  (( rss_kb > max_rss_kb )) && max_rss_kb="$rss_kb"
+  (( memory_kb >= threshold_kb )) || continue
 
-  if (( memory_kb < threshold_kb )); then
-    continue
-  fi
+  # Re-check the PID immediately before signaling it to avoid PID reuse races.
+  is_expected_process "$pid" || continue
 
   memory_mb=$(( (memory_kb + 1023) / 1024 ))
   rss_mb=$(( (rss_kb + 1023) / 1024 ))
@@ -141,14 +197,29 @@ for pid in "${pids[@]}"; do
   write_last_kill "$pid" "$memory_mb" "$rss_mb"
 
   /bin/kill -TERM "$pid" 2>/dev/null || continue
-  /bin/sleep "$TERM_GRACE_SECONDS"
+  did_kill=1
 
-  if /bin/kill -0 "$pid" 2>/dev/null; then
+  seconds_waited=0
+  while (( seconds_waited < TERM_GRACE_SECONDS )); do
+    is_expected_process "$pid" || break
+    /bin/sleep 1
+    (( seconds_waited += 1 ))
+  done
+
+  if is_expected_process "$pid"; then
     /usr/bin/logger -t "$LOG_TAG" "pid=$pid survived TERM; sending KILL"
     /bin/kill -KILL "$pid" 2>/dev/null || true
   fi
 done
 
-max_memory_mb=$(( (max_memory_kb + 1023) / 1024 ))
-max_rss_mb=$(( (max_rss_kb + 1023) / 1024 ))
-write_state "${#pids[@]}" "$max_memory_mb" "$max_rss_mb" "$pid_list" "$metric_name"
+if (( did_kill )); then
+  seconds_waited=0
+  while (( seconds_waited < POST_KILL_REFRESH_WAIT_SECONDS )); do
+    find_expected_pids
+    (( ${#REPLY[@]} > 0 )) && break
+    /bin/sleep 1
+    (( seconds_waited += 1 ))
+  done
+fi
+
+write_current_state
